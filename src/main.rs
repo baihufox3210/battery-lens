@@ -1,3 +1,5 @@
+mod hid;
+
 use std::collections::HashMap;
 use std::process::ExitCode;
 
@@ -209,10 +211,12 @@ fn snapshot() -> zbus::Result<Snapshot> {
         }
         Err(error) => warnings.push(format!("BlueZ: {error}")),
     }
-    devices.sort_by(|a, b| {
+    let mut snapshot = Snapshot { devices, warnings };
+    hid::collect(&mut snapshot);
+    snapshot.devices.sort_by(|a, b| {
         (a.kind == "computer", &a.name, &a.id).cmp(&(b.kind == "computer", &b.name, &b.id))
     });
-    Ok(Snapshot { devices, warnings })
+    Ok(snapshot)
 }
 
 fn main() -> ExitCode {
