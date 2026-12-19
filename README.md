@@ -26,17 +26,36 @@ dms ipc call plugins enable batteryLens
 cargo run --locked --release
 ```
 
-## ASUS 與 Flydigi USB HID
+## 周邊裝置相容性
 
-UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 補充已連線且提供 Battery1 的藍牙裝置。以下 USB 裝置可以直接查詢 HID，適用於裝置或接收器以這些 USB ID 出現時。
+UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 補充已連線且提供 Battery1 的藍牙裝置。以下原生 HID 支援依 USB ID、介面與回報格式選擇驅動。測試涵蓋回報解析。實機支援仍取決於裝置韌體、連線模式和 Linux 權限。
 
 | 裝置 | USB ID | 顯示方式 |
 | --- | --- | --- |
 | ASUS ROG OMNI Receiver | `0b05:1ace` | 滑鼠和鍵盤分別查詢，有回報電量才顯示 |
 | ASUS ROG Claymore II、Azoth 系列、相容的 Strix Scope 無線鍵盤 | `0b05:196b/1a83/1a85/1c24/1c25/1b3f/1cef/1aae/1b78/1a07` | 百分比 |
 | Flydigi Vader 4/5 Pro、Apex 4/5/6 | `37d7:2401/2501/2502` | 按硬體回報以 10% 或 20% 為級距 |
+| Flydigi Charging Dock 2 Pro | `37d7:6001` | 被動讀取 20% 級距。充電時若底座只回報狀態，顯示「充電中」 |
+| ASUS ROG / TUF 滑鼠、Falchion 鍵盤 | [原生 HID ID 表](src/hid/catalog.rs) | 涵蓋特定無線接收器與 USB 模式 |
+| SteelSeries Arctis Nova 3P／5、Nova 7、Nova Pro Wireless | [原生 HID ID 表](src/hid/catalog.rs) | 百分比或由硬體級距換算 |
+| HyperX Cloud III Wireless、Cloud III S Wireless | [原生 HID ID 表](src/hid/catalog.rs) | 百分比 |
+| Corsair Void／Virtuoso | [原生 HID ID 表](src/hid/catalog.rs) | 百分比與充電狀態 |
+| Logitech G325 | `046d:0b21` | 百分比與充電狀態 |
+| 8BitDo Ultimate 2 Wireless／Ultimate 3 | `2dc8:6011/6012/202f` | 被動讀取含電池欄位的 D-input 回報 |
 
 ASUS ROG Strix Scope II RX（`0b05:1ab5`）是有線款，沒有電池讀數。清單以外的型號或控制器模式可能使用其他 USB ID，仍可經由 UPower 或 BlueZ 提供電量。
+
+飛智以 2.4 GHz 連線時，接收器需要暴露對應的 Flydigi HID 電量介面。Battery Lens 只查詢電量，不會切換手把模式或控制權。可在手把開啟並連上接收器時查看 Linux 目前辨識到的 USB HID ID 與介面。
+
+```sh
+cargo run --locked -- --usb-hid
+```
+
+### 選用 Linux 資料來源
+
+- [OpenRazer](https://openrazer.github.io/) daemon 執行時，Battery Lens 會讀取它公開的電量 API，涵蓋其支援的 Razer 滑鼠與鍵盤。
+- 已安裝 [HeadsetControl](https://github.com/Sapd/HeadsetControl) 且 DMS 能從 PATH 找到它時，Battery Lens 會讀取其 JSON 電量資料，補充 Logitech、SteelSeries、HyperX、Corsair、Razer 等品牌的相容耳機。該工具使用自身的 udev 規則，請依其文件安裝。
+- Sony、Microsoft、Nintendo、Logitech HID++ 等裝置可透過 UPower 或 BlueZ 顯示，前提是目前的 Linux 驅動或連線模式有公開電量。
 
 若面板提示無法存取 HID，安裝 udev 規則後重新插入接收器或 USB 線。規則透過 `uaccess` 授權目前登入的本機使用者，DMS 與 Battery Lens 仍以一般使用者身分執行。
 
@@ -44,6 +63,8 @@ ASUS ROG Strix Scope II RX（`0b05:1ab5`）是有線款，沒有電池讀數。�
 sudo install -m 644 udev/70-battery-lens.rules /etc/udev/rules.d/70-battery-lens.rules
 sudo udevadm control --reload-rules
 ```
+
+如果接收器無法插拔，安裝規則後可用 `sudo udevadm trigger --action=add /sys/class/hidraw/hidrawN` 重新套用。將 `hidrawN` 換成該接收器的電量介面。
 
 此版本提供即時電量與頂欄低電量提示，歷史圖表、剩餘時間估算及通知尚未實作。
 
