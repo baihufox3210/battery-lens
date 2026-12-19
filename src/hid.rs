@@ -13,12 +13,14 @@ enum Protocol {
     Omni,
     AsusKeyboard,
     Flydigi(u16),
+    FlydigiDock,
 }
 
 #[derive(Debug, PartialEq)]
 enum Reading {
     Level(u8, &'static str),
     Asleep,
+    Charging,
 }
 
 const ASUS_KEYBOARDS: &[u16] = &[
@@ -42,6 +44,9 @@ fn protocol(info: &DeviceInfo) -> Option<Protocol> {
             if info.usage_page() == 0xffa0 && info.usage() == 1 =>
         {
             Some(Protocol::Flydigi(pid))
+        }
+        (0x37d7, 0x6001) if info.usage_page() == 0xffa0 && info.usage() == 1 => {
+            Some(Protocol::FlydigiDock)
         }
         _ => None,
     }
@@ -104,7 +109,15 @@ fn exchange(
     parse: impl Fn(&[u8]) -> Option<Reading>,
 ) -> HidResult<Option<Reading>> {
     device.write(request)?;
-    let deadline = Instant::now() + Duration::from_millis(600);
+    listen(device, Duration::from_millis(600), parse)
+}
+
+fn listen(
+    device: &HidDevice,
+    timeout: Duration,
+    parse: impl Fn(&[u8]) -> Option<Reading>,
+) -> HidResult<Option<Reading>> {
+    let deadline = Instant::now() + timeout;
     let mut report = [0; 128];
     loop {
         let Some(left) = deadline.checked_duration_since(Instant::now()) else {
@@ -139,12 +152,32 @@ fn ask_flydigi(device: &HidDevice, pid: u16) -> HidResult<Option<Reading>> {
     Ok(None)
 }
 
+fn parse_flydigi_dock(frame: &[u8]) -> Option<Reading> {
+    let payload = if frame.get(1..3) == Some(&[0x5a, 0xa5]) {
+        &frame[1..]
+    } else {
+        frame
+    };
+    if !payload.starts_with(&[0x5a, 0xa5, 0xef]) || payload.len() < 9 {
+        return None;
+    }
+    if payload[7] != 1 {
+        return Some(Reading::Asleep);
+    }
+    match payload[8] {
+        bars @ 1..=5 => Some(Reading::Level(bars * 20, "unknown")),
+        6 => Some(Reading::Charging),
+        _ => None,
+    }
+}
+
 fn device_label(info: &DeviceInfo) -> &str {
     match (info.vendor_id(), info.product_id()) {
         (0x0b05, 0x1ace) => "ROG OMNI Receiver",
         (0x37d7, 0x2401) => "Flydigi Vader Pro",
         (0x37d7, 0x2501) => "Flydigi Apex 4／5",
         (0x37d7, 0x2502) => "Flydigi Apex 6",
+        (0x37d7, 0x6001) => "Flydigi Charging Dock 2 Pro",
         _ => info.product_string().unwrap_or("ASUS ROG 鍵盤"),
     }
 }
@@ -168,20 +201,27 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
             return;
         }
     };
-    let mut record = |slot, name: String, kind, result| match result {
-        Ok(Some(Reading::Level(percentage, state))) => snapshot.devices.push(Battery {
+    let mut record = |slot, name: String, kind, result| {
+        let (percentage, state) = match result {
+            Ok(Some(Reading::Level(percentage, state))) => (Some(percentage), state),
+            Ok(Some(Reading::Charging)) => (None, "charging"),
+            Ok(Some(Reading::Asleep)) | Ok(None) => return,
+            Err(error) => {
+                snapshot
+                    .warnings
+                    .push(format!("{name}：讀取 HID 電量失敗（{error}）"));
+                return;
+            }
+        };
+        snapshot.devices.push(Battery {
             id: format!("hid:{}:{slot}", path.display()),
             name,
             kind,
-            percentage: Some(percentage),
+            percentage,
             state,
             source: "HID",
             address: None,
-        }),
-        Ok(Some(Reading::Asleep)) | Ok(None) => {}
-        Err(error) => snapshot
-            .warnings
-            .push(format!("{name}：讀取 HID 電量失敗（{error}）")),
+        });
     };
 
     match protocol {
@@ -191,6 +231,12 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
         }
         Protocol::AsusKeyboard => record(0, label.into(), "keyboard", ask_asus(&device, 0)),
         Protocol::Flydigi(pid) => record(0, label.into(), "controller", ask_flydigi(&device, pid)),
+        Protocol::FlydigiDock => record(
+            0,
+            label.into(),
+            "controller",
+            listen(&device, Duration::from_millis(1200), parse_flydigi_dock),
+        ),
     }
 }
 
@@ -234,6 +280,19 @@ mod tests {
         assert_eq!(parse_asus(&[2, 0xff, 0xaa], 2), Some(Reading::Asleep));
         assert_eq!(parse_asus(&[3, 0xff, 0xaa], 2), None);
         assert_eq!(parse_asus(&[3, 0x12, 7], 3), None);
+    }
+
+    #[test]
+    fn flydigi_dock_does_not_invent_a_percentage_when_charging() {
+        let mut report = [0, 0x5a, 0xa5, 0xef, 0, 0, 0, 0, 1, 4];
+        assert_eq!(
+            parse_flydigi_dock(&report),
+            Some(Reading::Level(80, "unknown"))
+        );
+        report[9] = 6;
+        assert_eq!(parse_flydigi_dock(&report), Some(Reading::Charging));
+        report[8] = 0;
+        assert_eq!(parse_flydigi_dock(&report), Some(Reading::Asleep));
     }
 
     #[test]
