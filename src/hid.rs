@@ -345,6 +345,10 @@ pub fn list_usb() -> HidResult<()> {
     Ok(())
 }
 
+pub fn read_flydigi_xinput(id: &str) -> Result<Battery, String> {
+    flydigi_legacy::read_xinput(id)
+}
+
 pub fn collect(snapshot: &mut Snapshot) {
     snapshot
         .devices

@@ -11,3 +11,5 @@ SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="1b1c", ENV{ID_MODEL
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="2dc8", ENV{ID_MODEL_ID}=="6011|6012|202f", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="046d", ENV{ID_MODEL_ID}=="0b21", ENV{ID_USB_INTERFACE_NUM}=="03", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="04b4", ENV{ID_MODEL_ID}=="2412", ENV{ID_USB_INTERFACE_NUM}=="02", ENV{ID_USB_MODEL}=="Flydigi_Direwolf_4", TAG+="uaccess"
+# One-shot XInput battery reads use the exact Direwolf USB device.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="045e", ATTR{idProduct}=="028e", ATTR{manufacturer}=="Flydigi", ATTR{product}=="Flydigi Direwolf 4", TAG+="uaccess"

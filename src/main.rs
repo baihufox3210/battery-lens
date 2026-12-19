@@ -372,7 +372,27 @@ fn snapshot() -> zbus::Result<Snapshot> {
 }
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--read-flydigi-xinput") => {
+            let Some(id) = args.next().filter(|_| args.next().is_none()) else {
+                eprintln!("Usage: battery-lens --read-flydigi-xinput <device-id>");
+                return ExitCode::from(2);
+            };
+            return match hid::read_flydigi_xinput(&id) {
+                Ok(battery) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&battery).expect("serializable battery")
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some("--usb-hid") => {
             return match hid::list_usb() {
                 Ok(()) => ExitCode::SUCCESS,
@@ -384,7 +404,7 @@ fn main() -> ExitCode {
         }
         Some("-h" | "--help") => {
             println!(
-                "Battery Lens — Linux battery monitor\n\nUsage: battery-lens [--version | --usb-hid]\nOutputs a JSON snapshot of devices and source warnings."
+                "Battery Lens — Linux battery monitor\n\nUsage: battery-lens [--version | --usb-hid | --read-flydigi-xinput <device-id>]\nOutputs a JSON snapshot of devices and source warnings."
             );
             return ExitCode::SUCCESS;
         }

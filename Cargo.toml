@@ -7,6 +7,7 @@ description = "Native Linux peripheral battery monitor for DankBar"
 
 [dependencies]
 hidapi = { version = "2.6.7", default-features = false, features = ["linux-static-hidraw"] }
+rusb = "0.9.4"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
