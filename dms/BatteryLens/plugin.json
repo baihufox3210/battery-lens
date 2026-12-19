@@ -1,0 +1,14 @@
+{
+  "id": "batteryLens",
+  "name": "Battery Lens",
+  "description": "查看無線周邊裝置與系統電池的即時電量",
+  "version": "0.1.0",
+  "author": "baihu",
+  "license": "MIT",
+  "icon": "battery_full",
+  "type": "widget",
+  "capabilities": ["dankbar-widget"],
+  "component": "./BatteryLens.qml",
+  "permissions": ["process"],
+  "requires_dms": ">=2.0.0"
+}
