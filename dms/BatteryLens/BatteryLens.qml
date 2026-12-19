@@ -78,7 +78,7 @@ PluginComponent {
     horizontalBarPill: Component {
         Row {
             spacing: 4
-            DankIcon {
+            DIcon {
                 name: root.lowest <= 20 ? "battery_alert" : "battery_full"
                 size: root.iconSize
                 color: root.lowest <= 20 ? Theme.error : Theme.surfaceText
@@ -94,7 +94,7 @@ PluginComponent {
     }
 
     verticalBarPill: Component {
-        DankIcon {
+        DIcon {
             name: root.lowest <= 20 ? "battery_alert" : "battery_full"
             size: root.iconSize
             color: root.lowest <= 20 ? Theme.error : Theme.surfaceText
@@ -154,7 +154,7 @@ PluginComponent {
                                     Layout.fillWidth: true
                                     spacing: 10
 
-                                    DankIcon {
+                                    DIcon {
                                         name: ({
                                             mouse: "mouse", keyboard: "keyboard", headset: "headphones",
                                             controller: "sports_esports", computer: "laptop"
