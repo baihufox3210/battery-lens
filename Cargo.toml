@@ -2,6 +2,8 @@
 name = "battery-lens"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+description = "Native Linux peripheral battery monitor for DankBar"
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
