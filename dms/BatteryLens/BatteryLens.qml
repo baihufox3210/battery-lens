@@ -127,7 +127,7 @@ PluginComponent {
                         textFormat: Text.PlainText
                         color: root.errorMessage ? Theme.error : Theme.surfaceVariantText
                         text: root.errorMessage || (!root.loaded ? "正在讀取電池資訊…"
-                            : root.devices.length === 0 && root.warnings.length < 2
+                            : root.devices.length === 0 && root.warnings.length === 0
                             ? "目前沒有可顯示電量的裝置" : "")
                     }
 

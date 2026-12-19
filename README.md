@@ -4,7 +4,7 @@
 
 ## 安裝 DMS 外掛
 
-需要 Linux、Rust/Cargo 和 DMS 2.0 以上。電量資料由系統的 UPower 與 BlueZ 提供，可依硬體安裝相應服務。
+需要 Linux、Rust/Cargo、C 編譯器、pkg-config、libudev 開發檔和 DMS 2.0 以上。電量資料由系統的 UPower 與 BlueZ 提供，可依硬體安裝相應服務。
 
 ```sh
 git clone https://github.com/baihufox3210/battery-lens.git
@@ -26,6 +26,25 @@ dms ipc call plugins enable batteryLens
 cargo run --locked --release
 ```
 
-UPower 提供系統電池及 Linux 驅動已支援的滑鼠、鍵盤、耳機與控制器。BlueZ 補充已連線且提供 Battery1 的藍牙裝置。USB 接收器只有在 Linux 驅動將電量公開給 UPower 時才會顯示。若硬體需要廠商私有協議，目前沒有內建 HID 探測。此版本提供即時電量與頂欄低電量提示，歷史圖表、剩餘時間估算及通知尚未實作。
+## ASUS 與 Flydigi USB HID
+
+UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 補充已連線且提供 Battery1 的藍牙裝置。以下 USB 裝置可以直接查詢 HID，適用於裝置或接收器以這些 USB ID 出現時。
+
+| 裝置 | USB ID | 顯示方式 |
+| --- | --- | --- |
+| ASUS ROG OMNI Receiver | `0b05:1ace` | 滑鼠和鍵盤分別查詢，有回報電量才顯示 |
+| ASUS ROG Claymore II、Azoth 系列、相容的 Strix Scope 無線鍵盤 | `0b05:196b/1a83/1a85/1c24/1c25/1b3f/1cef/1aae/1b78/1a07` | 百分比 |
+| Flydigi Vader 4/5 Pro、Apex 4/5/6 | `37d7:2401/2501/2502` | 按硬體回報以 10% 或 20% 為級距 |
+
+ASUS ROG Strix Scope II RX（`0b05:1ab5`）是有線款，沒有電池讀數。清單以外的型號或控制器模式可能使用其他 USB ID，仍可經由 UPower 或 BlueZ 提供電量。
+
+若面板提示無法存取 HID，安裝 udev 規則後重新插入接收器或 USB 線。規則透過 `uaccess` 授權目前登入的本機使用者，DMS 與 Battery Lens 仍以一般使用者身分執行。
+
+```sh
+sudo install -m 644 udev/70-battery-lens.rules /etc/udev/rules.d/70-battery-lens.rules
+sudo udevadm control --reload-rules
+```
+
+此版本提供即時電量與頂欄低電量提示，歷史圖表、剩餘時間估算及通知尚未實作。
 
 概念參考 [Battery Hub](https://github.com/battery-hub/battery-hub)。

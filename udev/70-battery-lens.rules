@@ -1,0 +1,4 @@
+# Grant access to the active local session. The OMNI command interface is 02.
+SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="0b05", ENV{ID_MODEL_ID}=="1ace", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="0b05", ENV{ID_MODEL_ID}=="196b|1a83|1a85|1c24|1c25|1b3f|1cef|1aae|1b78|1a07", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="37d7", ENV{ID_MODEL_ID}=="2401|2501|2502", TAG+="uaccess"
