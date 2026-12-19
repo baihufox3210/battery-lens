@@ -1,5 +1,7 @@
 // Battery queries and wire formats adapted from Battery Hub (MIT).
 // https://github.com/battery-hub/battery-hub/tree/main/src/main/hid/drivers
+mod catalog;
+
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -14,6 +16,7 @@ enum Protocol {
     AsusKeyboard,
     Flydigi(u16),
     FlydigiDock,
+    Catalog(&'static catalog::Family),
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,7 +51,10 @@ fn protocol(info: &DeviceInfo) -> Option<Protocol> {
         (0x37d7, 0x6001) if info.usage_page() == 0xffa0 && info.usage() == 1 => {
             Some(Protocol::FlydigiDock)
         }
-        _ => None,
+        _ => catalog::FAMILIES
+            .iter()
+            .find(|family| family.matches(info))
+            .map(Protocol::Catalog),
     }
 }
 
@@ -183,7 +189,13 @@ fn device_label(info: &DeviceInfo) -> &str {
 }
 
 fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &mut Snapshot) {
-    let label = device_label(info);
+    let label = match protocol {
+        Protocol::Catalog(family) => info
+            .product_string()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(family.name),
+        _ => device_label(info),
+    };
     let path = Path::new(std::ffi::OsStr::from_bytes(info.path().to_bytes()));
     let device = match api.open_path(info.path()) {
         Ok(device) => device,
@@ -236,6 +248,12 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
             label.into(),
             "controller",
             listen(&device, Duration::from_millis(1200), parse_flydigi_dock),
+        ),
+        Protocol::Catalog(family) => record(
+            0,
+            label.into(),
+            family.kind,
+            family.read(&device, info.product_id()),
         ),
     }
 }
