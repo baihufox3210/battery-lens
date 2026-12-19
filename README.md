@@ -57,9 +57,15 @@ cargo run --locked -- --usb-hid
 
 ### Direwolf 4 專用接收器
 
-Direwolf 4 在 XInput 模式下使用共用的 `045e:028e` ID。Battery Lens 用 USB 裝置名稱辨識它，顯示 **Flydigi Direwolf 4** 與 XInput 狀態。Linux 的 `xpad` 驅動佔用該介面供遊戲輸入，讀取私有電量須另行取得該介面。本程式保留目前的遊戲連線。
+Direwolf 4 在 2.4 GHz XInput 模式下使用共用的 `045e:028e` ID。Battery Lens 透過 USB 廠商和產品名稱辨識接收器。安裝新版 udev 規則後，可在 DMS 卡片上按 **讀取電量**。查詢會短暫釋放遊戲輸入的 `xpad` 通道，查完會恢復驅動，因此請在遊戲暫停時操作。背景輪詢只偵測連線狀態，面板會標示上次手動讀取時間。
 
-若手把可停留在 DInput 模式，接收器會出現為 `04b4:2412`。此模式可用 vendor HID 介面 2 查詢電量，以 20% 為級距，且需要本 repo 的 udev 規則。若接收器又切回 `045e:028e`，面板會恢復顯示 XInput 狀態。XInput 裝置辨識已實機驗證，DInput 電量解碼已用測試報告驗證。[Classic USB 協議](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/docs/protocol.md)
+也可直接查詢。先執行 `battery-lens`，找出以 `flydigi-xinput:` 開頭的 `id`，再將完整 ID 傳給命令。
+
+```sh
+battery-lens --read-flydigi-xinput '<device-id>'
+```
+
+Battery Hub 的 Flydigi 驅動使用較新的 `37d7` HID 協議。Direwolf 4 的 XInput 查詢改用 classic USB 的 device-info 指令。接收器辨識已在 Linux 實機驗證，查詢封包及回報解碼已通過測試。成功讀到實機電量仍需本機 USB 權限。[Battery Hub Flydigi 驅動](https://github.com/battery-hub/battery-hub/blob/458c3bf/src/main/hid/drivers/controllers.js) · [Classic USB 協議](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/docs/protocol.md)
 
 ### 選用 Linux 資料來源
 
