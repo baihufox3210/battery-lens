@@ -61,7 +61,6 @@ fn upower_battery(path: &str, props: &Properties) -> Option<Battery> {
     }
     let percentage = value::<f64>(props, "Percentage")
         .filter(|percent| (0.0..=100.0).contains(percent))
-        .filter(|_| value::<u32>(props, "BatteryLevel") != Some(1))
         .map(|percent| percent.round() as u8);
     let model = name(props, "Model");
     let vendor = name(props, "Vendor");
@@ -246,5 +245,37 @@ fn main() -> ExitCode {
             eprintln!("無法連接系統 D-Bus：{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upower_continuous_readings_keep_zero_and_other_percentages() {
+        for percentage in [0.0, 34.6, 100.0] {
+            let props = Properties::from([
+                ("Type".into(), 6u32.into()),
+                ("Percentage".into(), percentage.into()),
+                ("BatteryLevel".into(), 1u32.into()),
+            ]);
+            let battery = upower_battery("/keyboard", &props).unwrap();
+            assert_eq!(battery.kind, "keyboard");
+            assert_eq!(battery.percentage, Some(percentage.round() as u8));
+        }
+    }
+
+    #[test]
+    fn absent_devices_and_invalid_percentages_are_handled() {
+        let mut props = Properties::from([
+            ("Type".into(), 12u32.into()),
+            ("Percentage".into(), f64::NAN.into()),
+        ]);
+        let battery = upower_battery("/controller", &props).unwrap();
+        assert_eq!(battery.kind, "controller");
+        assert_eq!(battery.percentage, None);
+        props.insert("IsPresent".into(), false.into());
+        assert!(upower_battery("/controller", &props).is_none());
     }
 }
