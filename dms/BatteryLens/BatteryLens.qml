@@ -196,7 +196,7 @@ PluginComponent {
                                     font.pixelSize: Theme.fontSizeSmall
                                     text: (({
                                         charging: "充電中", discharging: "使用電池", empty: "電量耗盡", full: "已充滿"
-                                    })[card.device.state] || (card.device.percentage === null ? "電量未知" : ""))
+                                    })[card.device.state] || (card.device.percentage === null ? "裝置未回報電量" : ""))
                                         .concat(" · ", card.device.source).replace(/^ · /, "")
                                 }
                             }

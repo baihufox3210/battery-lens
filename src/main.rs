@@ -177,6 +177,47 @@ fn bluetooth_kind(props: &Properties) -> &'static str {
     }
 }
 
+const BATTERY_SERVICE_UUID: &str = "0000180f-0000-1000-8000-00805f9b34fb";
+const BATTERY_LEVEL_UUID: &str = "00002a19-0000-1000-8000-00805f9b34fb";
+const GATT_CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
+
+fn gatt_battery_characteristic<'a>(
+    objects: &'a zbus::fdo::ManagedObjects,
+    device: &zbus::zvariant::ObjectPath<'_>,
+) -> Option<&'a OwnedObjectPath> {
+    let mut levels = objects.iter().filter_map(|(path, interfaces)| {
+        let characteristic = interfaces.get(GATT_CHARACTERISTIC)?;
+        if value::<&str>(characteristic, "UUID")? != BATTERY_LEVEL_UUID {
+            return None;
+        }
+        let service_path = value::<&zbus::zvariant::ObjectPath<'_>>(characteristic, "Service")?;
+        let service = objects.get(service_path)?.get("org.bluez.GattService1")?;
+        let owner = value::<&zbus::zvariant::ObjectPath<'_>>(service, "Device")?;
+        (owner == device && value::<&str>(service, "UUID")? == BATTERY_SERVICE_UUID).then_some(path)
+    });
+    let level = levels.next()?;
+    levels.next().is_none().then_some(level)
+}
+
+fn parse_gatt_battery_level(bytes: &[u8]) -> Option<u8> {
+    match bytes {
+        [level @ 0..=100] => Some(*level),
+        _ => None,
+    }
+}
+
+fn read_gatt_battery(path: &OwnedObjectPath) -> Option<u8> {
+    let bus = zbus::blocking::connection::Builder::system()
+        .ok()?
+        .method_timeout(std::time::Duration::from_secs(1))
+        .build()
+        .ok()?;
+    let proxy = Proxy::new(&bus, "org.bluez", path, GATT_CHARACTERISTIC).ok()?;
+    let options = HashMap::<&str, zbus::zvariant::Value<'_>>::new();
+    let bytes: Vec<u8> = proxy.call("ReadValue", &(options,)).ok()?;
+    parse_gatt_battery_level(&bytes)
+}
+
 fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
     let proxy = ObjectManagerProxy::builder(bus)
         .destination("org.bluez")?
@@ -230,38 +271,54 @@ fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
         let Some(address) = value::<&str>(device, "Address").and_then(bluetooth_address) else {
             continue;
         };
-        let Some((percentage, state)) =
-            bluetooth_hid_battery(std::path::Path::new("/sys/class/power_supply"), &address)
-        else {
-            continue;
-        };
         // Component reports (for example earbuds plus their case) already
-        // describe this device. A generic kernel battery would duplicate them.
+        // describe this device. A generic battery would duplicate them.
+        let component_prefix = format!("{path}/");
         if devices
             .iter()
-            .any(|battery| battery.id.starts_with(&format!("{path}/")))
+            .any(|battery| battery.id.starts_with(&component_prefix))
         {
             continue;
         }
-        if let Some(battery) = devices
+        let existing = devices
             .iter_mut()
-            .find(|battery| battery.id == path.as_str())
+            .find(|battery| battery.id == path.as_str());
+        let kernel =
+            bluetooth_hid_battery(std::path::Path::new("/sys/class/power_supply"), &address);
+        let (kernel_percentage, state) = kernel.unwrap_or((None, "unknown"));
+        let gatt = if kernel_percentage.is_none()
+            && existing
+                .as_ref()
+                .is_none_or(|battery| battery.percentage.is_none())
+            && value::<bool>(device, "ServicesResolved") == Some(true)
         {
+            gatt_battery_characteristic(&objects, path).and_then(read_gatt_battery)
+        } else {
+            None
+        };
+        let percentage = kernel_percentage.or(gatt);
+        let source = if gatt.is_some() {
+            "Bluetooth GATT"
+        } else {
+            "Linux HID"
+        };
+
+        if let Some(battery) = existing {
             if battery.percentage.is_none() && percentage.is_some() {
                 battery.percentage = percentage;
-                battery.source = "Linux HID";
+                battery.source = source;
             }
             if battery.state == "unknown" {
                 battery.state = state;
             }
-        } else {
+        } else if kernel.is_some() || percentage.is_some() {
             devices.push(Battery {
                 id: path.to_string(),
                 name: name(device, "Alias").unwrap_or_else(|| "藍牙裝置".into()),
                 kind: bluetooth_kind(device),
                 percentage,
                 state,
-                source: "Linux HID",
+                source,
                 address: Some(address),
             });
         }
@@ -359,6 +416,15 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gatt_battery_level_requires_one_valid_percent_byte() {
+        assert_eq!(parse_gatt_battery_level(&[0]), Some(0));
+        assert_eq!(parse_gatt_battery_level(&[100]), Some(100));
+        assert_eq!(parse_gatt_battery_level(&[101]), None);
+        assert_eq!(parse_gatt_battery_level(&[53, 0]), None);
+        assert_eq!(parse_gatt_battery_level(&[]), None);
+    }
 
     #[test]
     fn bluetooth_hid_battery_distinguishes_missing_zero_and_offline() {

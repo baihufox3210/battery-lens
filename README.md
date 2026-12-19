@@ -28,7 +28,7 @@ cargo run --locked --release
 
 ## 周邊裝置相容性
 
-UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 提供藍牙裝置的連線狀態與 Battery1 電量。若藍牙 HID 裝置只在 Linux 核心公開電池，Battery Lens 也會讀取該來源。裝置尚未回報數值時，面板會顯示「電量未知」。以下原生 HID 支援依 USB ID、介面與回報格式選擇驅動。測試涵蓋回報解析。實機支援仍取決於裝置韌體、連線模式和 Linux 權限。
+UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 提供藍牙裝置的連線狀態與 Battery1 電量。若藍牙 HID 裝置只在 Linux 核心公開電池，Battery Lens 也會讀取該來源。Battery1 和核心皆缺少電量數值時，程式會嘗試讀取已連線裝置公開的標準 Bluetooth LE Battery Level（GATT `0x180F/0x2A19`）。裝置尚未回報數值時，面板會顯示「裝置未回報電量」。以下原生 HID 支援依 USB ID、介面與回報格式選擇驅動。測試涵蓋回報解析。實機支援仍取決於裝置韌體、連線模式和 Linux 權限。
 
 | 裝置 | USB ID | 顯示方式 |
 | --- | --- | --- |
@@ -50,6 +50,10 @@ ASUS ROG Strix Scope II RX（`0b05:1ab5`）是有線款，沒有電池讀數。�
 ```sh
 cargo run --locked -- --usb-hid
 ```
+
+### 藍牙手把顯示 Xbox Wireless Controller
+
+部分 Flydigi 手把以 Xbox 相容模式連線時會向系統宣告 `045e:02e0`。名稱代表目前的連線模式，單憑 USB/HID ID 無法辨識實際的 Flydigi 型號。部分韌體雖在 HID 描述符列出電量報告，實際查詢時卻沒有提供數值。若這個模式也沒有公開 BLE Battery Service，就只能顯示連線中的手把與未知電量。有 2.4 GHz 接收器的型號可改以支援清單中的 USB 電量介面讀取。[Flydigi Vader 藍牙實測](https://github.com/FilipVajgand/openvader/blob/main/docs/BLUETOOTH.md)
 
 ### 選用 Linux 資料來源
 
