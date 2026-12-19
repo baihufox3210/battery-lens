@@ -123,6 +123,60 @@ fn upower(bus: &Connection) -> zbus::Result<Vec<Battery>> {
     Ok(devices)
 }
 
+// Some Bluetooth HID devices publish a kernel battery without a BlueZ
+// Battery1 object. Keep missing readings distinct from a measured 0%.
+fn bluetooth_hid_battery(
+    root: &std::path::Path,
+    address: &str,
+) -> Option<(Option<u8>, &'static str)> {
+    let prefix = format!("hid-{address}-battery");
+    let mut fallback = None;
+    for entry in std::fs::read_dir(root).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(&prefix)) else {
+            continue;
+        };
+        if !suffix.is_empty()
+            && !suffix.strip_prefix('-').is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        {
+            continue;
+        }
+        let path = entry.path();
+        let read = |attribute| std::fs::read_to_string(path.join(attribute)).ok();
+        if read("present").is_some_and(|value| value.trim() == "0")
+            || read("online").is_some_and(|value| value.trim() == "0")
+        {
+            continue;
+        }
+        let percentage = read("capacity")
+            .and_then(|value| value.trim().parse::<u8>().ok())
+            .filter(|value| *value <= 100);
+        let state = match read("status").as_deref().map(str::trim) {
+            Some("Charging") => "charging",
+            Some("Discharging" | "Not charging") => "discharging",
+            Some("Full") => "full",
+            _ => "unknown",
+        };
+        if percentage.is_some() {
+            return Some((percentage, state));
+        }
+        fallback = Some((None, state));
+    }
+    fallback
+}
+
+fn bluetooth_kind(props: &Properties) -> &'static str {
+    match value::<&str>(props, "Icon").unwrap_or_default() {
+        "input-mouse" => "mouse",
+        "input-keyboard" => "keyboard",
+        "input-gaming" => "controller",
+        "audio-headset" | "audio-headphones" => "headset",
+        _ => "other",
+    }
+}
+
 fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
     let proxy = ObjectManagerProxy::builder(bus)
         .destination("org.bluez")?
@@ -144,7 +198,6 @@ fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
         if value::<bool>(device, "Connected") != Some(true) {
             continue;
         }
-        let icon = value::<&str>(device, "Icon").unwrap_or_default();
         let mut label = name(device, "Alias").unwrap_or_else(|| "藍牙裝置".into());
         let component = name(battery, "Identifier");
         if let Some(component) = &component {
@@ -153,13 +206,7 @@ fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
         devices.push(Battery {
             id: path.to_string(),
             name: label,
-            kind: match icon {
-                "input-mouse" => "mouse",
-                "input-keyboard" => "keyboard",
-                "input-gaming" => "controller",
-                "audio-headset" | "audio-headphones" => "headset",
-                _ => "other",
-            },
+            kind: bluetooth_kind(device),
             percentage: value::<u8>(battery, "Percentage").filter(|percent| *percent <= 100),
             state: if value::<bool>(battery, "Charging") == Some(true) {
                 "charging"
@@ -172,6 +219,52 @@ fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
                 .then(|| value::<&str>(device, "Address").and_then(bluetooth_address))
                 .flatten(),
         });
+    }
+    for (path, interfaces) in &objects {
+        let Some(device) = interfaces.get("org.bluez.Device1") else {
+            continue;
+        };
+        if value::<bool>(device, "Connected") != Some(true) {
+            continue;
+        }
+        let Some(address) = value::<&str>(device, "Address").and_then(bluetooth_address) else {
+            continue;
+        };
+        let Some((percentage, state)) =
+            bluetooth_hid_battery(std::path::Path::new("/sys/class/power_supply"), &address)
+        else {
+            continue;
+        };
+        // Component reports (for example earbuds plus their case) already
+        // describe this device. A generic kernel battery would duplicate them.
+        if devices
+            .iter()
+            .any(|battery| battery.id.starts_with(&format!("{path}/")))
+        {
+            continue;
+        }
+        if let Some(battery) = devices
+            .iter_mut()
+            .find(|battery| battery.id == path.as_str())
+        {
+            if battery.percentage.is_none() && percentage.is_some() {
+                battery.percentage = percentage;
+                battery.source = "Linux HID";
+            }
+            if battery.state == "unknown" {
+                battery.state = state;
+            }
+        } else {
+            devices.push(Battery {
+                id: path.to_string(),
+                name: name(device, "Alias").unwrap_or_else(|| "藍牙裝置".into()),
+                kind: bluetooth_kind(device),
+                percentage,
+                state,
+                source: "Linux HID",
+                address: Some(address),
+            });
+        }
     }
     Ok(devices)
 }
@@ -266,6 +359,28 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_hid_battery_distinguishes_missing_zero_and_offline() {
+        let root = tempfile::tempdir().unwrap();
+        let address = "aa:bb:cc:dd:ee:ff";
+        let path = root.path().join(format!("hid-{address}-battery-4"));
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            bluetooth_hid_battery(root.path(), address),
+            Some((None, "unknown"))
+        );
+
+        std::fs::write(path.join("capacity"), "0\n").unwrap();
+        std::fs::write(path.join("status"), "Charging\n").unwrap();
+        assert_eq!(
+            bluetooth_hid_battery(root.path(), address),
+            Some((Some(0), "charging"))
+        );
+
+        std::fs::write(path.join("online"), "0\n").unwrap();
+        assert_eq!(bluetooth_hid_battery(root.path(), address), None);
+    }
 
     #[test]
     fn upower_continuous_readings_keep_zero_and_other_percentages() {

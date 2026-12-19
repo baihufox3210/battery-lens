@@ -152,6 +152,7 @@ dependencies = [
  "hidapi",
  "serde",
  "serde_json",
+ "tempfile",
  "zbus",
 ]
 

@@ -28,7 +28,7 @@ cargo run --locked --release
 
 ## 周邊裝置相容性
 
-UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 補充已連線且提供 Battery1 的藍牙裝置。以下原生 HID 支援依 USB ID、介面與回報格式選擇驅動。測試涵蓋回報解析。實機支援仍取決於裝置韌體、連線模式和 Linux 權限。
+UPower 提供系統電池和 Linux 驅動已支援的周邊。BlueZ 提供藍牙裝置的連線狀態與 Battery1 電量。若藍牙 HID 裝置只在 Linux 核心公開電池，Battery Lens 也會讀取該來源。裝置尚未回報數值時，面板會顯示「電量未知」。以下原生 HID 支援依 USB ID、介面與回報格式選擇驅動。測試涵蓋回報解析。實機支援仍取決於裝置韌體、連線模式和 Linux 權限。
 
 | 裝置 | USB ID | 顯示方式 |
 | --- | --- | --- |
