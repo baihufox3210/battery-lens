@@ -36,11 +36,22 @@ pub(super) const FAMILIES: &[Family] = &[
         kind: "mouse",
         vendor: 0x0b05,
         products: &[
-            0x1a1a, 0x1a18, 0x197f, 0x197d, 0x1a70, 0x1a72, 0x1b0c, 0x1b0a, 0x1a94, 0x1a92, 0x1b67,
-            0x1b16, 0x1a68, 0x1a66, 0x1979, 0x1977, 0x19f4, 0x1a8d, 0x1af5, 0x1af3, 0x1c57, 0x1c56,
+            0x1a1a, 0x1a18, 0x197f, 0x197d, 0x1a70, 0x1b0c, 0x1b0a, 0x1a94, 0x1a92, 0x1b67, 0x1b16,
+            0x1a68, 0x1a66, 0x1979, 0x1977, 0x19f4, 0x1a8d, 0x1af5, 0x1af3, 0x1c57, 0x1c56,
         ],
         interface: Some(0),
         usage: None,
+        request: &[0, 0x12, 7],
+        report_len: 65,
+        parse: asus_mouse,
+    },
+    Family {
+        name: "ASUS ROG Gladius III AimPoint receiver",
+        kind: "mouse",
+        vendor: 0x0b05,
+        products: &[0x1a72],
+        interface: None,
+        usage: Some((0xff01, 1)),
         request: &[0, 0x12, 7],
         report_len: 65,
         parse: asus_mouse,
@@ -124,6 +135,17 @@ pub(super) const FAMILIES: &[Family] = &[
         request: &[0x0c, 0x02, 0x03, 0x01, 0x00, 0x06],
         report_len: 52,
         parse: cloud_iii_s,
+    },
+    Family {
+        name: "Logitech G325",
+        kind: "headset",
+        vendor: 0x046d,
+        products: &[0x0b21],
+        interface: Some(3),
+        usage: Some((0xffa0, 1)),
+        request: &[0x50, 0x23, 0x0b, 0, 3, 0x1a, 0, 3, 0, 7, 0x0a],
+        report_len: 64,
+        parse: g325,
     },
     Family {
         name: "Corsair Void / Virtuoso",
@@ -252,6 +274,18 @@ fn cloud_iii_s(frame: &[u8], _: u16) -> Option<Reading> {
         return None;
     }
     percentage(*frame.get(6)?, None)
+}
+
+fn g325(frame: &[u8], _: u16) -> Option<Reading> {
+    if !frame.starts_with(&[0x50, 0x23, 0x0b])
+        || frame.len() < 14
+        || frame[5] != 0x10
+        || frame[9] != 7
+        || frame[12] == 0
+    {
+        return None;
+    }
+    percentage(frame[12], Some(frame[13] == 2))
 }
 
 fn void_virtuoso(frame: &[u8], _: u16) -> Option<Reading> {

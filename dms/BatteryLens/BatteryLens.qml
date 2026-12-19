@@ -65,7 +65,7 @@ PluginComponent {
 
     Timer {
         id: timeout
-        interval: 4000
+        interval: 10000
         onTriggered: {
             reader.running = false;
             root.devices = [];

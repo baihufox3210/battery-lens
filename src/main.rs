@@ -1,4 +1,5 @@
 mod hid;
+mod providers;
 
 use std::collections::HashMap;
 use std::process::ExitCode;
@@ -213,6 +214,7 @@ fn snapshot() -> zbus::Result<Snapshot> {
     }
     let mut snapshot = Snapshot { devices, warnings };
     hid::collect(&mut snapshot);
+    providers::collect(&mut snapshot);
     snapshot.devices.sort_by(|a, b| {
         (a.kind == "computer", &a.name, &a.id).cmp(&(b.kind == "computer", &b.name, &b.id))
     });
@@ -221,9 +223,18 @@ fn snapshot() -> zbus::Result<Snapshot> {
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
+        Some("--usb-hid") => {
+            return match hid::list_usb() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("無法列出 USB HID 裝置：{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Some("-h" | "--help") => {
             println!(
-                "Battery Lens — Linux battery monitor\n\nUsage: battery-lens [--version]\nOutputs a JSON snapshot of devices and source warnings."
+                "Battery Lens — Linux battery monitor\n\nUsage: battery-lens [--version | --usb-hid]\nOutputs a JSON snapshot of devices and source warnings."
             );
             return ExitCode::SUCCESS;
         }

@@ -16,6 +16,7 @@ enum Protocol {
     AsusKeyboard,
     Flydigi(u16),
     FlydigiDock,
+    EightBitDo,
     Catalog(&'static catalog::Family),
 }
 
@@ -50,6 +51,11 @@ fn protocol(info: &DeviceInfo) -> Option<Protocol> {
         }
         (0x37d7, 0x6001) if info.usage_page() == 0xffa0 && info.usage() == 1 => {
             Some(Protocol::FlydigiDock)
+        }
+        (0x2dc8, 0x6011 | 0x6012 | 0x202f)
+            if info.usage_page() == 1 && matches!(info.usage(), 4 | 5) =>
+        {
+            Some(Protocol::EightBitDo)
         }
         _ => catalog::FAMILIES
             .iter()
@@ -177,6 +183,23 @@ fn parse_flydigi_dock(frame: &[u8]) -> Option<Reading> {
     }
 }
 
+fn parse_eight_bit_do(frame: &[u8]) -> Option<Reading> {
+    if frame.len() != 34 || !matches!(frame[0], 1 | 3 | 4) {
+        return None;
+    }
+    let level = frame[14] & 0x7f;
+    let state = if level == 100 {
+        "full"
+    } else if frame[14] & 0x80 != 0 {
+        "charging"
+    } else {
+        "discharging"
+    };
+    (1..=100)
+        .contains(&level)
+        .then_some(Reading::Level(level, state))
+}
+
 fn device_label(info: &DeviceInfo) -> &str {
     match (info.vendor_id(), info.product_id()) {
         (0x0b05, 0x1ace) => "ROG OMNI Receiver",
@@ -184,6 +207,9 @@ fn device_label(info: &DeviceInfo) -> &str {
         (0x37d7, 0x2501) => "Flydigi Apex 4／5",
         (0x37d7, 0x2502) => "Flydigi Apex 6",
         (0x37d7, 0x6001) => "Flydigi Charging Dock 2 Pro",
+        (0x2dc8, 0x6011 | 0x6012) => "8BitDo Ultimate 2 Wireless",
+        (0x2dc8, 0x202f) => "8BitDo Ultimate 3",
+
         _ => info.product_string().unwrap_or("ASUS ROG 鍵盤"),
     }
 }
@@ -226,7 +252,12 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
             }
         };
         snapshot.devices.push(Battery {
-            id: format!("hid:{}:{slot}", path.display()),
+            id: format!(
+                "hid:{:04x}:{:04x}:{}:{slot}",
+                info.vendor_id(),
+                info.product_id(),
+                path.display()
+            ),
             name,
             kind,
             percentage,
@@ -249,6 +280,12 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
             "controller",
             listen(&device, Duration::from_millis(1200), parse_flydigi_dock),
         ),
+        Protocol::EightBitDo => record(
+            0,
+            label.into(),
+            "controller",
+            listen(&device, Duration::from_millis(800), parse_eight_bit_do),
+        ),
         Protocol::Catalog(family) => record(
             0,
             label.into(),
@@ -256,6 +293,30 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
             family.read(&device, info.product_id()),
         ),
     }
+}
+
+pub fn list_usb() -> HidResult<()> {
+    let api = HidApi::new()?;
+    for info in api
+        .device_list()
+        .filter(|info| matches!(info.bus_type(), BusType::Usb))
+    {
+        println!(
+            "{:04x}:{:04x} iface={} usage={:04x}:{:04x} {} {}",
+            info.vendor_id(),
+            info.product_id(),
+            info.interface_number(),
+            info.usage_page(),
+            info.usage(),
+            if protocol(info).is_some() {
+                "battery-query"
+            } else {
+                "—"
+            },
+            info.product_string().unwrap_or_default(),
+        );
+    }
+    Ok(())
 }
 
 pub fn collect(snapshot: &mut Snapshot) {
@@ -267,19 +328,51 @@ pub fn collect(snapshot: &mut Snapshot) {
         }
     };
     let mut seen = std::collections::HashSet::new();
-    for info in api.device_list() {
-        if let Some(protocol) = protocol(info) {
-            // Linux exposes OMNI's multiple top-level collections on one hidraw node.
-            if seen.insert(info.path()) {
-                read_device(&api, info, protocol, snapshot);
+    std::thread::scope(|scope| {
+        let mut queries = Vec::new();
+        for info in api.device_list() {
+            if let Some(protocol) = protocol(info) {
+                // An OMNI hidraw node can appear once per top-level collection.
+                if seen.insert(info.path()) {
+                    let api = &api;
+                    queries.push(scope.spawn(move || {
+                        let mut result = Snapshot {
+                            devices: Vec::new(),
+                            warnings: Vec::new(),
+                        };
+                        read_device(api, info, protocol, &mut result);
+                        result
+                    }));
+                }
             }
         }
-    }
+        for query in queries {
+            match query.join() {
+                Ok(result) => {
+                    snapshot.devices.extend(result.devices);
+                    snapshot.warnings.extend(result.warnings);
+                }
+                Err(_) => snapshot.warnings.push("HID 電量查詢失敗".into()),
+            }
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eight_bit_do_only_accepts_battery_capable_report_size() {
+        let mut report = [0; 34];
+        report[0] = 1;
+        report[14] = 0x80 | 81;
+        assert_eq!(
+            parse_eight_bit_do(&report),
+            Some(Reading::Level(81, "charging"))
+        );
+        assert_eq!(parse_eight_bit_do(&report[..15]), None);
+    }
 
     #[test]
     fn asus_report_ids_and_offsets_are_validated() {
