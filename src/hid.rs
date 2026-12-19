@@ -1,6 +1,7 @@
 // Battery queries and wire formats adapted from Battery Hub (MIT).
 // https://github.com/battery-hub/battery-hub/tree/main/src/main/hid/drivers
 mod catalog;
+mod flydigi_legacy;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -16,6 +17,7 @@ enum Protocol {
     AsusKeyboard,
     Flydigi(u16),
     FlydigiDock,
+    FlydigiDirewolfDinput,
     EightBitDo,
     Catalog(&'static catalog::Family),
 }
@@ -56,6 +58,13 @@ fn protocol(info: &DeviceInfo) -> Option<Protocol> {
             if info.usage_page() == 1 && matches!(info.usage(), 4 | 5) =>
         {
             Some(Protocol::EightBitDo)
+        }
+        (0x04b4, 0x2412)
+            if info.interface_number() == 2
+                && info.usage_page() == 0xffa0
+                && info.product_string() == Some(flydigi_legacy::PRODUCT) =>
+        {
+            Some(Protocol::FlydigiDirewolfDinput)
         }
         _ => catalog::FAMILIES
             .iter()
@@ -216,6 +225,7 @@ fn device_label(info: &DeviceInfo) -> &str {
 
 fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &mut Snapshot) {
     let label = match protocol {
+        Protocol::FlydigiDirewolfDinput => flydigi_legacy::PRODUCT,
         Protocol::Catalog(family) => info
             .product_string()
             .filter(|name| !name.is_empty())
@@ -274,6 +284,22 @@ fn read_device(api: &HidApi, info: &DeviceInfo, protocol: Protocol, snapshot: &m
         }
         Protocol::AsusKeyboard => record(0, label.into(), "keyboard", ask_asus(&device, 0)),
         Protocol::Flydigi(pid) => record(0, label.into(), "controller", ask_flydigi(&device, pid)),
+        Protocol::FlydigiDirewolfDinput => {
+            let result = flydigi_legacy::read(&device);
+            if matches!(result, Ok(None)) {
+                snapshot.devices.push(Battery {
+                    id: format!("hid:04b4:2412:{}:0", path.display()),
+                    name: label.into(),
+                    kind: "controller",
+                    percentage: None,
+                    state: "unknown",
+                    source: "HID",
+                    address: None,
+                });
+            } else {
+                record(0, label.into(), "controller", result);
+            }
+        }
         Protocol::FlydigiDock => record(
             0,
             label.into(),
@@ -320,6 +346,11 @@ pub fn list_usb() -> HidResult<()> {
 }
 
 pub fn collect(snapshot: &mut Snapshot) {
+    snapshot
+        .devices
+        .extend(flydigi_legacy::xinput_devices(Path::new(
+            "/sys/bus/usb/devices",
+        )));
     let api = match HidApi::new() {
         Ok(api) => api,
         Err(error) => {

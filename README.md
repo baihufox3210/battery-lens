@@ -55,6 +55,12 @@ cargo run --locked -- --usb-hid
 
 部分 Flydigi 手把以 Xbox 相容模式連線時會向系統宣告 `045e:02e0`。名稱代表目前的連線模式，單憑 USB/HID ID 無法辨識實際的 Flydigi 型號。部分韌體雖在 HID 描述符列出電量報告，實際查詢時卻沒有提供數值。若這個模式也沒有公開 BLE Battery Service，就只能顯示連線中的手把與未知電量。有 2.4 GHz 接收器的型號可改以支援清單中的 USB 電量介面讀取。[Flydigi Vader 藍牙實測](https://github.com/FilipVajgand/openvader/blob/main/docs/BLUETOOTH.md)
 
+### Direwolf 4 專用接收器
+
+Direwolf 4 在 XInput 模式下使用共用的 `045e:028e` ID。Battery Lens 用 USB 裝置名稱辨識它，顯示 **Flydigi Direwolf 4** 與 XInput 狀態。Linux 的 `xpad` 驅動佔用該介面供遊戲輸入，讀取私有電量須另行取得該介面。本程式保留目前的遊戲連線。
+
+若手把可停留在 DInput 模式，接收器會出現為 `04b4:2412`。此模式可用 vendor HID 介面 2 查詢電量，以 20% 為級距，且需要本 repo 的 udev 規則。若接收器又切回 `045e:028e`，面板會恢復顯示 XInput 狀態。XInput 裝置辨識已實機驗證，DInput 電量解碼已用測試報告驗證。[Classic USB 協議](https://github.com/uiltonlopes/flydigi-space-station-mac/blob/main/docs/protocol.md)
+
 ### 選用 Linux 資料來源
 
 - [OpenRazer](https://openrazer.github.io/) daemon 執行時，Battery Lens 會讀取它公開的電量 API，涵蓋其支援的 Razer 滑鼠與鍵盤。

@@ -10,3 +10,4 @@ SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="03f0", ENV{ID_MODEL
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="1b1c", ENV{ID_MODEL_ID}=="1b1c|1b27|0a14|0a16|0a17|0a1d|0a1a|1b2a|1b23|1b29|0a55|0a51|0a52|0a38|0a4f|0a2b|0a75|0a56", ENV{ID_USB_INTERFACE_NUM}=="03", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="2dc8", ENV{ID_MODEL_ID}=="6011|6012|202f", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="046d", ENV{ID_MODEL_ID}=="0b21", ENV{ID_USB_INTERFACE_NUM}=="03", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="04b4", ENV{ID_MODEL_ID}=="2412", ENV{ID_USB_INTERFACE_NUM}=="02", ENV{ID_USB_MODEL}=="Flydigi_Direwolf_4", TAG+="uaccess"
