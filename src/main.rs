@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 
 use serde::Serialize;
-use zbus::blocking::{Connection, Proxy, fdo::ObjectManagerProxy};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::fdo::ObjectManagerProxy;
+use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
-type Properties = HashMap<String, OwnedValue>;
+type Properties = HashMap<String, OwnedVariant>;
 
 #[derive(Debug, Serialize)]
 struct Battery {
@@ -28,7 +28,7 @@ struct Snapshot {
     warnings: Vec<String>,
 }
 
-fn value<'a, T: TryFrom<&'a OwnedValue>>(props: &'a Properties, key: &str) -> Option<T> {
+fn value<'a, T: TryFrom<&'a OwnedVariant>>(props: &'a Properties, key: &str) -> Option<T> {
     T::try_from(props.get(key)?).ok()
 }
 
@@ -101,21 +101,23 @@ fn upower_battery(path: &str, props: &Properties) -> Option<Battery> {
     })
 }
 
-fn upower(bus: &Connection) -> zbus::Result<Vec<Battery>> {
+async fn upower(bus: &Connection) -> zbus::Result<Vec<Battery>> {
     let service = "org.freedesktop.UPower";
-    let root = Proxy::new(bus, service, "/org/freedesktop/UPower", service)?;
-    let paths: Vec<OwnedObjectPath> = root.call("EnumerateDevices", &())?;
+    let root = Proxy::new(bus, service, "/org/freedesktop/UPower", service).await?;
+    let paths: Vec<OwnedObjectPath> = root.call("EnumerateDevices", &()).await?;
     let mut devices = Vec::new();
     for path in paths {
-        let proxy = Proxy::new(bus, service, &path, "org.freedesktop.DBus.Properties")?;
-        match proxy.call("GetAll", &("org.freedesktop.UPower.Device",)) {
+        let proxy = Proxy::new(bus, service, &path, "org.freedesktop.DBus.Properties").await?;
+        match proxy
+            .call("GetAll", &("org.freedesktop.UPower.Device",))
+            .await
+        {
             Ok(props) => devices.extend(upower_battery(path.as_str(), &props)),
             // A device can disappear between enumeration and GetAll.
-            Err(zbus::Error::MethodError(error, _, _))
+            Err(zbus::Error::FDO(error))
                 if matches!(
-                    error.as_str(),
-                    "org.freedesktop.DBus.Error.UnknownObject"
-                        | "org.freedesktop.DBus.Error.UnknownMethod"
+                    *error,
+                    zbus::fdo::Error::UnknownObject(_) | zbus::fdo::Error::UnknownMethod(_)
                 ) => {}
             Err(error) => return Err(error),
         }
@@ -183,16 +185,16 @@ const GATT_CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
 
 fn gatt_battery_characteristic<'a>(
     objects: &'a zbus::fdo::ManagedObjects,
-    device: &zbus::zvariant::ObjectPath<'_>,
+    device: &ObjectPath<'_>,
 ) -> Option<&'a OwnedObjectPath> {
     let mut levels = objects.iter().filter_map(|(path, interfaces)| {
         let characteristic = interfaces.get(GATT_CHARACTERISTIC)?;
         if value::<&str>(characteristic, "UUID")? != BATTERY_LEVEL_UUID {
             return None;
         }
-        let service_path = value::<&zbus::zvariant::ObjectPath<'_>>(characteristic, "Service")?;
+        let service_path = value::<&ObjectPath<'_>>(characteristic, "Service")?;
         let service = objects.get(service_path)?.get("org.bluez.GattService1")?;
-        let owner = value::<&zbus::zvariant::ObjectPath<'_>>(service, "Device")?;
+        let owner = value::<&ObjectPath<'_>>(service, "Device")?;
         (owner == device && value::<&str>(service, "UUID")? == BATTERY_SERVICE_UUID).then_some(path)
     });
     let level = levels.next()?;
@@ -206,30 +208,33 @@ fn parse_gatt_battery_level(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-fn read_gatt_battery(path: &OwnedObjectPath) -> Option<u8> {
-    let bus = zbus::blocking::connection::Builder::system()
-        .ok()?
+async fn read_gatt_battery(path: &OwnedObjectPath) -> Option<u8> {
+    let bus = zbus::connection::Builder::system()
         .method_timeout(std::time::Duration::from_secs(1))
         .build()
+        .await
         .ok()?;
-    let proxy = Proxy::new(&bus, "org.bluez", path, GATT_CHARACTERISTIC).ok()?;
-    let options = HashMap::<&str, zbus::zvariant::Value<'_>>::new();
-    let bytes: Vec<u8> = proxy.call("ReadValue", &(options,)).ok()?;
+    let proxy = Proxy::new(&bus, "org.bluez", path, GATT_CHARACTERISTIC)
+        .await
+        .ok()?;
+    let options = HashMap::<&str, Variant<'_>>::new();
+    let bytes: Vec<u8> = proxy.call("ReadValue", &(options,)).await.ok()?;
     parse_gatt_battery_level(&bytes)
 }
 
-fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
+async fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
     let proxy = ObjectManagerProxy::builder(bus)
-        .destination("org.bluez")?
-        .path("/")?
-        .build()?;
-    let objects = proxy.get_managed_objects()?;
+        .destination("org.bluez")
+        .path("/")
+        .build()
+        .await?;
+    let objects = proxy.get_managed_objects().await?;
     let mut devices = Vec::new();
     for (path, interfaces) in &objects {
         let Some(battery) = interfaces.get("org.bluez.Battery1") else {
             continue;
         };
-        let parent = value::<&zbus::zvariant::ObjectPath<'_>>(battery, "Device").unwrap_or(path);
+        let parent = value::<&ObjectPath<'_>>(battery, "Device").unwrap_or(path);
         let Some(device) = objects
             .get(parent)
             .and_then(|interfaces| interfaces.get("org.bluez.Device1"))
@@ -292,7 +297,10 @@ fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
                 .is_none_or(|battery| battery.percentage.is_none())
             && value::<bool>(device, "ServicesResolved") == Some(true)
         {
-            gatt_battery_characteristic(&objects, path).and_then(read_gatt_battery)
+            match gatt_battery_characteristic(&objects, path) {
+                Some(characteristic) => read_gatt_battery(characteristic).await,
+                None => None,
+            }
         } else {
             None
         };
@@ -326,17 +334,19 @@ fn bluetooth(bus: &Connection) -> zbus::Result<Vec<Battery>> {
     Ok(devices)
 }
 
-fn snapshot() -> zbus::Result<Snapshot> {
-    let bus = Connection::system()?;
+// UPower and BlueZ share one system bus connection. The other sources run
+// outside this future because OpenRazer drives its own session bus call.
+async fn dbus_sources() -> zbus::Result<(Vec<Battery>, Vec<String>)> {
+    let bus = Connection::system().await?;
     let mut warnings = Vec::new();
-    let mut devices = match upower(&bus) {
+    let mut devices = match upower(&bus).await {
         Ok(devices) => devices,
         Err(error) => {
             warnings.push(format!("UPower: {error}"));
             Vec::new()
         }
     };
-    match bluetooth(&bus) {
+    match bluetooth(&bus).await {
         Ok(bluetooth) => {
             for battery in bluetooth {
                 let existing = battery.address.as_ref().and_then(|address| {
@@ -362,6 +372,11 @@ fn snapshot() -> zbus::Result<Snapshot> {
         }
         Err(error) => warnings.push(format!("BlueZ: {error}")),
     }
+    Ok((devices, warnings))
+}
+
+fn snapshot() -> zbus::Result<Snapshot> {
+    let (devices, warnings) = zbus::block_on(dbus_sources())?;
     let mut snapshot = Snapshot { devices, warnings };
     hid::collect(&mut snapshot);
     providers::collect(&mut snapshot);

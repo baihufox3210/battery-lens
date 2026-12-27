@@ -2,12 +2,12 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde::Deserialize;
-use zbus::blocking::{Proxy, connection::Builder, fdo::DBusProxy};
+use zbus::{Proxy, connection::Builder, fdo::DBusProxy};
 
 use super::{Battery, Snapshot};
 
 pub fn collect(snapshot: &mut Snapshot) {
-    if let Ok(devices) = openrazer() {
+    if let Ok(devices) = zbus::block_on(openrazer()) {
         snapshot.devices.extend(devices);
     }
 
@@ -30,36 +30,45 @@ pub fn collect(snapshot: &mut Snapshot) {
     }
 }
 
-fn openrazer() -> zbus::Result<Vec<Battery>> {
-    let bus = Builder::session()?
+async fn openrazer() -> zbus::Result<Vec<Battery>> {
+    let bus = Builder::session()
         .method_timeout(Duration::from_millis(350))
-        .build()?;
+        .build()
+        .await?;
     let service = "org.razer";
-    if !DBusProxy::new(&bus)?.name_has_owner(service.try_into()?)? {
+    if !DBusProxy::new(&bus)
+        .await?
+        .name_has_owner(service.try_into()?)
+        .await?
+    {
         return Ok(Vec::new());
     }
-    let root = Proxy::new(&bus, service, "/org/razer", "razer.devices")?;
-    let serials: Vec<String> = root.call("getDevices", &())?;
+    let root = Proxy::new(&bus, service, "/org/razer", "razer.devices").await?;
+    let serials: Vec<String> = root.call("getDevices", &()).await?;
     let mut devices = Vec::new();
     for serial in serials {
         let path = format!("/org/razer/device/{serial}");
-        let Ok(power) = Proxy::new(&bus, service, path.as_str(), "razer.device.power") else {
+        let Ok(power) = Proxy::new(&bus, service, path.as_str(), "razer.device.power").await else {
             continue;
         };
-        let Ok(level) = power.call::<_, _, f64>("getBattery", &()) else {
+        let Ok(level) = power.call::<_, _, f64>("getBattery", &()).await else {
             continue;
         };
         if !(0.0..=100.0).contains(&level) {
             continue;
         }
-        let misc = Proxy::new(&bus, service, path.as_str(), "razer.device.misc")?;
-        let kind = match misc.call::<_, _, String>("getDeviceType", &()).as_deref() {
+        let misc = Proxy::new(&bus, service, path.as_str(), "razer.device.misc").await?;
+        let kind = match misc
+            .call::<_, _, String>("getDeviceType", &())
+            .await
+            .as_deref()
+        {
             Ok("mouse") => "mouse",
             Ok("keyboard" | "keypad") => "keyboard",
             Ok("headset") => "headset",
             _ => "other",
         };
-        let state = match power.call("isCharging", &()) {
+        let state = match power.call("isCharging", &()).await {
             Ok(true) => "charging",
             Ok(false) => "discharging",
             Err(_) => "unknown",
@@ -68,6 +77,7 @@ fn openrazer() -> zbus::Result<Vec<Battery>> {
             id: format!("openrazer:{}", devices.len()),
             name: misc
                 .call("getDeviceName", &())
+                .await
                 .unwrap_or_else(|_| "Razer".into()),
             kind,
             percentage: Some(level.round() as u8),
